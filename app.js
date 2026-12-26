@@ -91,7 +91,11 @@ async function tab(name) {
 }
 async function load() {
   const [agenda, avisos, noticias, escalas] = await Promise.all(['Agenda', 'Avisos', 'Noticias', 'Escalas'].map(n => tab(n).catch(() => null)));
-  state.data = { agenda: agenda || [], avisos: avisos || [], noticias: noticias || [], escalas: escalas || [], erro: [agenda, avisos, noticias, escalas].some(x => x === null) };
+  // Como no app: o que ja' vem no app fica por baixo; a planilha manda no mesmo dia e funcao.
+  const sheet = escalas || [];
+  const taken = new Set(sheet.map(r => { const d = parseDate(r.data); return d ? br(d) + '|' + key(r.funcao).replace(/s$/, '') : ''; }));
+  const seed = (window.IASD_SEED || []).filter(r => !taken.has(r.data + '|' + key(r.funcao).replace(/s$/, '')));
+  state.data = { agenda: agenda || [], avisos: avisos || [], noticias: noticias || [], escalas: sheet.concat(seed), erro: [agenda, avisos, noticias, escalas].some(x => x === null) };
 }
 
 // ---------- telas ----------
