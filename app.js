@@ -14,7 +14,7 @@ const NOTE = 'Observações';
 const DAYS = [['Domingo', 0], ['Quarta', 3], ['Sábado', 6]];
 const REQUIRED = { Agenda: ['data', 'titulo', 'hora'], Avisos: ['data', 'titulo', 'mensagem'], Noticias: ['data', 'titulo', 'resumo'], Escalas: ['data', 'funcao', 'nome'] };
 
-const state = { tab: 'semana', week: weekStart(today()), data: null, sub: 'escalas', editWeek: weekStart(today()) };
+const state = { tab: 'semana', week: weekStart(today()), data: null, sub: 'escalas', editWeek: weekStart(today()), monthly: false, month: new Date(today().getFullYear(), today().getMonth(), 1) };
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -124,18 +124,103 @@ function weekData(ws) {
   return { days, rows, extra, note };
 }
 
-function viewWeek() {
-  const ws = state.week, w = weekData(ws);
-  const order = ROLES.map(r => r[0]).concat(w.extra).filter(r => w.rows[r]);
-  let h = `<div class="weeknav"><button class="btn round" data-week="-7">‹</button><b>Semana ${dm(ws)} a ${dm(addDays(ws, 6))}</b><button class="btn round" data-week="7">›</button></div>`;
-  if (!order.length && !w.note) return h + '<div class="card center muted">Nenhuma escala publicada para esta semana.</div>';
-  h += '<table class="board"><tr><th class="role"></th>' + w.days.map((d, i) => `<th>${DAYS[i][0]}<br>${dm(d)}</th>`).join('') + '</tr>';
-  for (const r of order) h += `<tr><td class="role">${esc(r)}</td>` + w.rows[r].map(n => n.length ? `<td>${n.map(esc).join('<br>')}</td>` : '<td class="empty">—</td>').join('') + '</tr>';
-  h += '</table>';
-  if (w.note) h += `<div class="note"><b>OBSERVAÇÕES</b><p>${esc(w.note)}</p></div>`;
-  return h;
+// ---------- quadro igual ao do app (DutyBoardScreen) ----------
+const ROLE_COLORS = { 'Pregadores': '#BE2020', 'Diretor de Culto': '#7A1F3D', 'Cantor': '#1565C0', 'Equipe de Louvor': '#6A1B9A', 'Sonoplastia': '#00695C',
+  'Recepção': '#5F6B00', 'Escola Sabatina': '#256B29', 'Lição da Escola Sabatina': '#283593', 'Diáconos': '#6D4C41', 'Diaconisas': '#AD1457',
+  'Lanche': '#855D00', 'Adoração Infantil': '#006A85', 'Pôr do Sol': '#A84300', 'JA': '#455A64' };
+const EXTRA_COLORS = ['#4527A0', '#7A1F3D', '#33691E', '#01579B'];
+const ROLE_ICONS = { 'Pregadores': 'record_voice_over', 'Diretor de Culto': 'campaign', 'Cantor': 'mic', 'Equipe de Louvor': 'library_music',
+  'Sonoplastia': 'headphones', 'Recepção': 'handshake', 'Escola Sabatina': 'auto_stories', 'Lição da Escola Sabatina': 'menu_book',
+  'Diáconos': 'volunteer_activism', 'Diaconisas': 'local_florist', 'Lanche': 'restaurant', 'Adoração Infantil': 'child_care', 'Pôr do Sol': 'wb_twilight', 'JA': 'local_fire_department' };
+const VERSE = '“Está escrito: Nem só de pão viverá o homem, mas de toda palavra que procede da boca de Deus.” (Mateus 4:4)';
+const MONTHS_FULL = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const WEEKDAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+const rkey = s => key(s).replace(/s$/, '');
+const roleName = r => (ROLES.find(([n]) => rkey(n) === rkey(r)) || [r])[0];
+const isNote = r => key(r).startsWith('observac') || key(r) === 'recado';
+function roleColor(r) {
+  const n = roleName(r);
+  if (ROLE_COLORS[n]) return ROLE_COLORS[n];
+  let h = 0; for (const c of rkey(r)) h = (h * 31 + c.charCodeAt(0)) | 0;
+  return EXTRA_COLORS[((h % 4) + 4) % 4];
+}
+const people = s => String(s).split(/\s+e\s+|[,/&;+\n]/).map(x => x.trim()).filter(Boolean);
+const joinNames = ns => ns.length < 2 ? ns.join('') : ns.slice(0, -1).join(', ') + ' e ' + ns[ns.length - 1];
+const join = list => joinNames([...new Set(list.flatMap(d => people(d.nome)))]);
+function weekTitle(s) {
+  const e = addDays(s, 6);
+  return s.getMonth() === e.getMonth() ? `${s.getDate()} a ${e.getDate()} de ${MONTHS_FULL[e.getMonth()]} de ${e.getFullYear()}`
+    : `${s.getDate()} de ${MONTHS_FULL[s.getMonth()]} a ${e.getDate()} de ${MONTHS_FULL[e.getMonth()]} de ${e.getFullYear()}`;
+}
+const dayTitle = d => WEEKDAYS[d.getDay()] + ', ' + dm(d);
+const duties = () => state.data.escalas.map(r => ({ ...r, d: parseDate(r.data) })).filter(r => r.d && r.funcao && r.nome);
+
+/** DutyBoard.build + template: funcoes dos 3 dias, as do sabado, outros dias e as observacoes. */
+function buildBoard(ws) {
+  const cols = DAYS.map(([, o]) => addDays(ws, o)), end = addDays(ws, 6);
+  const week = duties().filter(r => r.d >= ws && r.d <= end);
+  const groups = {};
+  week.filter(r => !isNote(r.funcao)).forEach(r => (groups[rkey(r.funcao)] = groups[rkey(r.funcao)] || []).push(r));
+  const known = new Set(ROLES.map(([n]) => rkey(n)));
+  const list = ROLES.map(([n, s]) => [n, s]).concat(Object.keys(groups).filter(k => !known.has(k)).map(k => [groups[k][0].funcao, 'sab']));
+  const shared = [], saturday = [], others = [];
+  list.forEach(([n, span]) => {
+    const g = groups[rkey(n)]; if (!g) return;
+    const inCols = g.filter(r => cols.some(c => same(c, r.d))), off = g.filter(r => !cols.some(c => same(c, r.d)));
+    if (inCols.length) {
+      if (span === 'culto' || inCols.some(r => !same(r.d, cols[2]))) shared.push([n, cols.map(c => join(inCols.filter(r => same(r.d, c))))]);
+      else saturday.push([n, [join(inCols)]]);
+    }
+    if (off.length) {
+      const byDay = {}; off.forEach(r => (byDay[br(r.d)] = byDay[br(r.d)] || { d: r.d, l: [] }).l.push(r));
+      others.push([n, [Object.values(byDay).sort((a, b) => a.d - b.d).map(x => `${join(x.l)} (${WEEKDAYS[x.d.getDay()].slice(0, 3).toLowerCase()} ${dm(x.d)})`).join(' · ')]]);
+    }
+  });
+  const note = week.filter(r => isNote(r.funcao)).map(r => r.nome).join('\n');
+  // Modelo: todas as funcoes, na ordem da igreja; as vazias em branco.
+  const order = n => { const i = ROLES.findIndex(([x]) => rkey(x) === rkey(n)); return i < 0 ? ROLES.length : i; };
+  const present = new Set(shared.concat(saturday).map(([n]) => rkey(n)));
+  const fill = (rows, span, cells) => rows.concat(ROLES.filter(([n, s]) => s === span && !present.has(rkey(n))).map(([n]) => [n, Array(cells).fill('')])).sort((a, b) => order(a[0]) - order(b[0]));
+  return { cols, shared: fill(shared, 'culto', 3), saturday: fill(saturday, 'sab', 1), others, note, empty: !week.length };
 }
 
+function boardRows(rows) {
+  return rows.map(([n, cells]) => {
+    const c = roleColor(n), icon = ROLE_ICONS[roleName(n)] || 'event';
+    return `<div class="brow" style="--c:${c}"><span class="mi">${icon}</span><span class="brole">${esc(n)}</span>` +
+      cells.map(x => `<span class="bcell${x ? '' : ' blank'}">${x ? esc(x) : '—'}</span>`).join('') + '</div>';
+  }).join('');
+}
+
+function viewWeek() {
+  const monthly = state.monthly;
+  let h = `<div class="pills"><button class="pill${monthly ? '' : ' on'}" data-mode="w">Semana</button><button class="pill${monthly ? ' on' : ''}" data-mode="m">Mês</button></div>`;
+  if (monthly) {
+    const m = state.month;
+    h += `<div class="bnav"><button class="chev" data-month="-1">chevron_left</button><b>${MONTHS_FULL[m.getMonth()][0].toUpperCase() + MONTHS_FULL[m.getMonth()].slice(1)} de ${m.getFullYear()}</b><button class="chev" data-month="1">chevron_right</button></div>`;
+    const all = duties().filter(r => r.d.getMonth() === m.getMonth() && r.d.getFullYear() === m.getFullYear());
+    const byDay = {}; all.forEach(r => (byDay[br(r.d)] = byDay[br(r.d)] || { d: r.d, l: [] }).l.push(r));
+    const days = Object.values(byDay).sort((a, b) => a.d - b.d);
+    if (!days.length) return h + '<p class="muted">Nenhuma escala neste mês.</p>';
+    return h + days.map(({ d, l }) => {
+      const g = {}; l.filter(r => !isNote(r.funcao)).forEach(r => (g[rkey(r.funcao)] = g[rkey(r.funcao)] || []).push(r));
+      const order = n => { const i = ROLES.findIndex(([x]) => rkey(x) === n); return i < 0 ? 99 : i; };
+      const rows = Object.keys(g).sort((a, b) => order(a) - order(b)).map(k => [roleName(g[k][0].funcao), [join(g[k])]]);
+      const note = l.filter(r => isNote(r.funcao)).map(r => r.nome).join('\n');
+      return `<div class="glass daycard" data-goweek="${br(weekStart(d))}"><div class="dtitle">${dayTitle(d)}</div>${boardRows(rows)}${note ? `<div class="dnote">${esc(note)}</div>` : ''}</div>`;
+    }).join('');
+  }
+  const ws = state.week, b = buildBoard(ws);
+  h += `<div class="bnav"><button class="chev" data-week="-7">chevron_left</button><b>${weekTitle(ws)}</b><button class="chev" data-week="7">chevron_right</button></div>`;
+  if (b.empty) h += '<p class="muted">Esta semana ainda está em branco.</p>';
+  h += '<div class="glass board2">';
+  h += '<div class="bhead"><span></span>' + b.cols.map((d, i) => `<span>${DAYS[i][0]}<br>${dm(d)}</span>`).join('') + '</div>' + boardRows(b.shared);
+  h += `<div class="band">Sábado ${dm(b.cols[2])}</div>` + boardRows(b.saturday);
+  h += `<div class="obs"><small>OBSERVAÇÕES</small><p>${b.note ? esc(b.note) : '—'}</p></div>`;
+  if (b.others.length) h += '<div class="band">Outros dias</div>' + boardRows(b.others);
+  h += `<p class="verse">${VERSE}</p></div>`;
+  return h;
+}
 function dateBox(d) { return `<span class="date">${d ? String(d.getDate()).padStart(2, '0') + '<br>' + MONTHS[d.getMonth()] : '?'}</span>`; }
 
 function viewAgenda() {
@@ -226,6 +311,9 @@ async function saveWeek() {
 
 function bind() {
   document.querySelectorAll('[data-week]').forEach(b => b.onclick = () => { state.week = addDays(state.week, +b.dataset.week); render(); });
+  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => { state.monthly = b.dataset.mode === 'm'; if (state.monthly) { const s = addDays(state.week, 6); state.month = new Date(s.getFullYear(), s.getMonth(), 1); } render(); });
+  document.querySelectorAll('[data-month]').forEach(b => b.onclick = () => { state.month = new Date(state.month.getFullYear(), state.month.getMonth() + +b.dataset.month, 1); render(); });
+  document.querySelectorAll('[data-goweek]').forEach(c => c.onclick = () => { state.week = parseDate(c.dataset.goweek); state.monthly = false; render(); });
   document.querySelectorAll('[data-eweek]').forEach(b => b.onclick = () => { state.editWeek = addDays(state.editWeek, +b.dataset.eweek); render(); });
   document.querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { state.sub = b.dataset.sub; render(); });
   const busy = async (btn, fn) => { btn.disabled = true; try { await fn(); await load(); render(); } catch (e) { toast('⚠️ ' + e.message); btn.disabled = false; } };

@@ -1,9 +1,12 @@
 :root {
-  --blue: #1b3a66; --blue2: #2c5aa0; --bg: #f3f5fa; --card: #fff; --ink: #14203a; --muted: #5d6886; --line: #dfe4ef;
+  --blue: #1b3a63; --blue2: #2c5aa0; --bg: #f8f7f3; --card: #fff; --ink: #18283a; --muted: #68717d; --line: #e8e3d9; --soft: #f1f0eb;
+  --glass: rgba(255,255,255,.6); --glassEdge: rgba(255,255,255,.95); --cellA: 12%; --inkMix: 0%;
   --red: #d62828; --yellow: #fff140; --ok: #10b981;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0b1222; --card: #151e33; --ink: #eef2fb; --muted: #94a0c0; --line: #27324d; --blue2: #7aa7ff; }
+  :root { --bg: #0d2138; --card: #1a2f4a; --ink: #f2eadb; --muted: #a9b3c2; --line: #223a57; --blue2: #7aa7ff; --soft: #1c3350;
+    --glass: rgba(26,47,74,.55); --glassEdge: rgba(255,255,255,.24); --cellA: 28%; --inkMix: 60%; }
+  .band, .tabs button.on, .pill.on { background: #2f6fb5 !important; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
@@ -49,3 +52,33 @@ label { font-size: 13px; color: var(--muted); display: block; margin: 8px 0 4px;
 .subtabs button.on { background: var(--blue2); color: #fff; border-color: var(--blue2); }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #14203a; color: #fff; padding: 12px 18px; border-radius: 12px; font-weight: 600; opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 90%; text-align: center; }
 .toast.show { opacity: 1; }
+
+/* ---- Quadro de escalas igual ao app ---- */
+.mi, .chev { font-family: 'Material Icons'; font-weight: normal; font-style: normal; letter-spacing: normal; text-transform: none; white-space: nowrap; font-feature-settings: 'liga'; -webkit-font-smoothing: antialiased; }
+.pills { display: flex; justify-content: center; gap: 8px; margin: 8px 0 4px; }
+.pill { border: 0; border-radius: 999px; padding: 9px 20px; font-size: 14px; font-weight: 600; background: var(--soft); color: var(--ink); cursor: pointer; }
+.pill.on { background: var(--blue); color: #fff; }
+.bnav { display: flex; align-items: center; margin: 6px 0; }
+.bnav b { flex: 1; text-align: center; font-family: 'Noto Serif', Georgia, serif; font-size: 17px; font-weight: 700; color: var(--ink); }
+.chev { border: 0; background: none; color: var(--blue); font-size: 26px; width: 48px; height: 48px; cursor: pointer; }
+@media (prefers-color-scheme: dark) { .chev { color: #7aa7ff; } }
+.glass { background: var(--glass); border: 1px solid var(--glassEdge); border-radius: 18px; padding: 10px; }
+.board2 { margin-top: 4px; }
+.bhead { display: flex; padding-bottom: 6px; }
+.bhead span:first-child { width: 108px; flex: none; }
+.bhead span { flex: 1; text-align: center; font-size: 12px; line-height: 15px; font-weight: 700; color: var(--ink); }
+.brow { display: flex; align-items: stretch; --ink2: color-mix(in srgb, var(--c), white var(--inkMix)); }
+.brow .mi { align-self: center; font-size: 18px; margin-left: 2px; color: var(--ink2); width: 20px; flex: none; }
+.brole { align-self: center; width: 84px; flex: none; font-size: 12px; line-height: 14px; font-weight: 600; font-style: italic; color: var(--ink2); padding: 10px 4px; }
+.bcell { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; min-width: 0; overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--c) var(--cellA), transparent); border: .5px solid var(--line); padding: 8px 4px; font-size: 13px; line-height: 16px; font-weight: 600; color: var(--ink2); }
+.bcell.blank { color: var(--muted); }
+.band { margin: 12px 0 4px; border-radius: 8px; background: var(--blue); color: #fff; font-weight: 700; font-size: 13px; text-align: center; padding: 6px; }
+.obs { margin-top: 8px; border-radius: 8px; background: #fff176; padding: 10px; }
+.obs small { display: block; font-size: 11px; font-weight: 700; color: #5b4a00; }
+.obs p { margin: 0; font-size: 15px; font-weight: 700; font-style: italic; color: #d62828; white-space: pre-wrap; }
+.verse { font-size: 12px; color: var(--muted); text-align: center; margin: 12px 0 2px; }
+.daycard { margin: 12px 0; cursor: pointer; }
+.dtitle { font-family: 'Noto Serif', Georgia, serif; font-size: 16px; font-weight: 700; color: var(--blue); padding: 0 0 6px 4px; }
+@media (prefers-color-scheme: dark) { .dtitle { color: #7aa7ff; } }
+.dnote { font-size: 14px; font-weight: 700; font-style: italic; color: #d62828; padding: 8px 0 0 4px; white-space: pre-wrap; }
