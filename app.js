@@ -210,14 +210,18 @@ function viewWeek() {
       return `<div class="glass daycard" data-goweek="${br(weekStart(d))}"><div class="dtitle">${dayTitle(d)}</div>${boardRows(rows)}${note ? `<div class="dnote">${esc(note)}</div>` : ''}</div>`;
     }).join('');
   }
+  h += `<div class="pills"><button class="chip" id="prayerBtn">🙏 Semana de Oração</button></div>`;
+  if (state.prayerAsk) h += prayerPicker();
+  const pr = prayer();
+  if (pr && !state.prayerAsk && pr.some(d => same(weekStart(d), state.week))) h += prayerView(pr);
   const ws = state.week, b = buildBoard(ws);
   h += `<div class="bnav"><button class="chev" data-week="-7">chevron_left</button><b>${weekTitle(ws)}</b><button class="chev" data-week="7">chevron_right</button></div>`;
   if (b.empty) h += '<p class="muted">Esta semana ainda está em branco.</p>';
   h += '<div class="glass board2">';
   h += '<div class="bhead"><span></span>' + b.cols.map((d, i) => `<span>${DAYS[i][0]}<br>${dm(d)}</span>`).join('') + '</div>' + boardRows(b.shared);
-  h += `<div class="band">Sábado ${dm(b.cols[2])}</div>` + boardRows(b.saturday);
+  h += `<div class="band side">Sábado ${dm(b.cols[2])}</div>` + boardRows(b.saturday);
   h += `<div class="obs"><small>OBSERVAÇÕES</small><p>${b.note ? esc(b.note) : '—'}</p></div>`;
-  if (b.others.length) h += '<div class="band">Outros dias</div>' + boardRows(b.others);
+  if (b.others.length) h += '<div class="band side">Outros dias</div>' + boardRows(b.others);
   h += `<p class="verse">${VERSE}</p></div>`;
   return h;
 }
@@ -246,6 +250,68 @@ function viewNews() {
   return list.map(r => `<div class="card row">${dateBox(r.d)}<div class="grow"><h3>${esc(r.titulo)}</h3><div class="muted">${esc(r.categoria)}</div><p class="pre">${esc(r.resumo)}</p></div></div>`).join('');
 }
 
+// ---------- Semana de Oracao (7, 8 ou 10 dias; todo dia tem as funcoes do culto, so' o sabado tem a lista inteira) ----------
+const PRAYER_LENGTHS = [7, 8, 10];
+function prayer() {
+  const s = parseDate(localStorage.getItem('iasd-oracao-inicio') || ''), n = +localStorage.getItem('iasd-oracao-dias') || 0;
+  return s && n ? Array.from({ length: n }, (_, i) => addDays(s, i)) : null;
+}
+function nextSaturday() { const t = today(); return addDays(t, (6 - t.getDay() + 7) % 7); }
+function prayerPicker() {
+  const p = prayer(), s = p ? p[0] : nextSaturday(), n = p ? p.length : 8;
+  const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  return `<div class="card"><h3>🙏 Semana de Oração</h3><label>Primeiro dia</label><input type="date" id="prStart" value="${iso(s)}">
+    <label>Quantos dias</label><div class="pills" style="justify-content:flex-start">${PRAYER_LENGTHS.map(x => `<button class="pill${x === n ? ' on' : ''}" data-prlen="${x}">${x} dias</button>`).join('')}</div>
+    <p></p><button class="btn main" id="prOk">Mostrar</button>${p ? '<p class="center"><button class="btn danger" id="prDel">Tirar a Semana de Oração</button></p>' : ''}</div>`;
+}
+function dayCards(days) {
+  const all = duties();
+  return days.map(d => {
+    const l = all.filter(r => same(r.d, d));
+    if (!l.length) return '';
+    const g = {}; l.filter(r => !isNote(r.funcao)).forEach(r => (g[rkey(r.funcao)] = g[rkey(r.funcao)] || []).push(r));
+    const order = n => { const i = ROLES.findIndex(([x]) => rkey(x) === n); return i < 0 ? 99 : i; };
+    const rows = Object.keys(g).sort((a, b) => order(a) - order(b)).map(k => [roleName(g[k][0].funcao), [join(g[k])]]);
+    const note = l.filter(r => isNote(r.funcao)).map(r => r.nome).join('\n');
+    return `<div class="glass daycard" data-goweek="${br(weekStart(d))}"><div class="dtitle">${dayTitle(d)}</div>${boardRows(rows)}${note ? `<div class="dnote">${esc(note)}</div>` : ''}</div>`;
+  }).join('');
+}
+function prayerView(p) {
+  const withList = p.filter(d => duties().some(r => same(r.d, d))).length;
+  return `<div class="card prayer"><b>🙏 Semana de Oração</b><div class="muted">${dm(p[0])} a ${dm(p[p.length - 1])} · ${p.length} dias · ${withList} com lista</div></div>` +
+    (withList ? dayCards(p) : '<p class="muted center">Ainda sem lista para estes dias.</p>');
+}
+
+/** Editor da Semana de Oracao: cada dia com as funcoes do culto; o sabado com todas. */
+function editPrayer() {
+  const p = prayer();
+  if (!p) return '<div class="card center">Escolha o período em <b>Escalas → 🙏 Semana de Oração</b> e volte aqui.</div>';
+  const all = duties();
+  let h = `<div class="card prayer"><b>🙏 Semana de Oração</b><div class="muted">${dm(p[0])} a ${dm(p[p.length - 1])} · ${p.length} dias</div></div>`;
+  p.forEach((d, i) => {
+    const l = all.filter(r => same(r.d, d) && !isNote(r.funcao));
+    const roles = ROLES.filter(([, s]) => d.getDay() === 6 || s === 'culto').map(([n]) => n);
+    l.forEach(r => { const n = roleName(r.funcao); if (!roles.includes(n)) roles.push(n); });
+    h += `<div class="glass daycard"><div class="dtitle">${dayTitle(d)}</div>` + roles.map(n => {
+      const v = join(l.filter(r => rkey(r.funcao) === rkey(n))).replace(/ e (?=[^,]*$)/, ', ');
+      return `<div class="erow"><span class="brole" style="color:${roleColor(n)}">${esc(n)}</span><input data-pday="${i}" data-prole="${esc(n)}" value="${esc(v)}"></div>`;
+    }).join('') + '</div>';
+  });
+  const note = all.filter(r => same(r.d, p[p.length - 1]) && isNote(r.funcao)).map(r => r.nome).join('\n');
+  h += `<label>Observações (último dia)</label><textarea id="prNote">${esc(note)}</textarea>`;
+  return h + '<p class="muted">Mais de uma pessoa: separe por vírgula.</p><button class="btn main" id="savePrayer">Salvar Semana de Oração</button>';
+}
+
+async function savePrayer() {
+  const p = prayer(), linhas = [];
+  document.querySelectorAll('input[data-pday]').forEach(inp => inp.value.split(',').map(s => s.trim()).filter(Boolean)
+    .forEach(n => linhas.push({ data: br(p[+inp.dataset.pday]), funcao: inp.dataset.prole, nome: n })));
+  const note = $('#prNote').value.trim();
+  if (note) linhas.push({ data: br(p[p.length - 1]), funcao: NOTE, nome: note });
+  const j = await call({ acao: 'semana', inicio: br(p[0]), fim: br(p[p.length - 1]), linhas });
+  toast('Semana de Oração salva ✔ (' + j.gravadas + ' linhas)');
+}
+
 // ---------- editar (com senha) ----------
 const pass = () => sessionStorage.getItem('iasd-senha');
 async function call(body) {
@@ -259,9 +325,9 @@ function toast(s) { const t = $('#toast'); t.textContent = s; t.classList.add('s
 function viewEdit() {
   if (!C.SCRIPT_URL) return '<div class="card center">✏️ A edição ainda não foi ligada.<p class="muted">Falta colar o programa na planilha (Apps Script) e pôr o endereço em config.js.</p></div>';
   if (!pass()) return `<div class="card"><h3>✏️ Editar</h3><label>Senha</label><input type="password" id="pw" autocomplete="current-password"><p></p><button class="btn main" id="login">Entrar</button></div>`;
-  const subs = [['escalas', 'Escalas'], ['avisos', 'Avisos'], ['agenda', 'Agenda'], ['noticias', 'Notícias']];
+  const subs = [['escalas', 'Escalas'], ['oracao', '🙏 Oração'], ['avisos', 'Avisos'], ['agenda', 'Agenda'], ['noticias', 'Notícias']];
   let h = '<div class="subtabs">' + subs.map(([k, l]) => `<button data-sub="${k}" class="${state.sub === k ? 'on' : ''}">${l}</button>`).join('') + '</div>';
-  h += { escalas: editWeek, avisos: () => editList('Avisos', [['Data', 'date'], ['Título', 'text'], ['Mensagem', 'area']], state.data.avisos, r => [r.data, r.titulo, r.mensagem]),
+  h += { escalas: editWeek, oracao: editPrayer, avisos: () => editList('Avisos', [['Data', 'date'], ['Título', 'text'], ['Mensagem', 'area']], state.data.avisos, r => [r.data, r.titulo, r.mensagem]),
     agenda: () => editList('Agenda', [['Data', 'date'], ['Hora', 'text'], ['Título', 'text'], ['Local', 'text'], ['Responsável', 'text'], ['Categoria', 'text'], ['Descrição', 'area']], state.data.agenda, r => [r.data, r.titulo, [r.hora, r.local].filter(Boolean).join(' · ')]),
     noticias: () => editList('Noticias', [['Data', 'date'], ['Título', 'text'], ['Categoria', 'text'], ['Resumo', 'area']], state.data.noticias, r => [r.data, r.titulo, r.resumo]) }[state.sub]();
   return h + '<p class="center"><button class="btn danger" id="logout">Sair da edição</button></p>';
@@ -327,6 +393,16 @@ function bind() {
   }
   const out = $('#logout'); if (out) out.onclick = () => { sessionStorage.removeItem('iasd-senha'); render(); };
   const sw = $('#saveweek'); if (sw) sw.onclick = () => busy(sw, saveWeek);
+  const sp = $('#savePrayer'); if (sp) sp.onclick = () => busy(sp, savePrayer);
+  const pb = $('#prayerBtn'); if (pb) pb.onclick = () => { state.prayerAsk = !state.prayerAsk; state.prLen = (prayer() || []).length || 8; render(); };
+  document.querySelectorAll('[data-prlen]').forEach(b => b.onclick = () => { state.prLen = +b.dataset.prlen; document.querySelectorAll('[data-prlen]').forEach(x => x.classList.toggle('on', x === b)); });
+  const po = $('#prOk'); if (po) po.onclick = () => {
+    const v = $('#prStart').value; if (!v) return;
+    const [y, m, d] = v.split('-'); const s = new Date(+y, +m - 1, +d);
+    localStorage.setItem('iasd-oracao-inicio', br(s)); localStorage.setItem('iasd-oracao-dias', String(state.prLen || 8));
+    state.prayerAsk = false; state.week = weekStart(s); render();
+  };
+  const pd = $('#prDel'); if (pd) pd.onclick = () => { localStorage.removeItem('iasd-oracao-inicio'); localStorage.removeItem('iasd-oracao-dias'); state.prayerAsk = false; render(); };
   document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => busy(b, async () => {
     const linha = {};
     document.querySelectorAll('[id^="f-"]').forEach(el => {
