@@ -12,9 +12,11 @@ const ROLES = [
 ];
 const NOTE = 'Observações';
 const DAYS = [['Domingo', 0], ['Quarta', 3], ['Sábado', 6]];
-const REQUIRED = { Agenda: ['data', 'titulo', 'hora'], Avisos: ['data', 'titulo', 'mensagem'], Noticias: ['data', 'titulo', 'resumo'], Escalas: ['data', 'funcao', 'nome'] };
+const REQUIRED = { Agenda: ['data', 'titulo', 'hora'], Avisos: ['data', 'titulo', 'mensagem'], Noticias: ['data', 'titulo', 'resumo'], Escalas: ['data', 'funcao', 'nome'],
+  Programa: ['data', 'parte'], Campanhas: ['campanha', 'meta', 'arrecadado'] };
 
-const state = { tab: 'semana', week: weekStart(today()), data: null, sub: 'escalas', editWeek: weekStart(today()), monthly: false, month: new Date(today().getFullYear(), today().getMonth(), 1) };
+const state = { tab: 'semana', week: weekStart(today()), data: null, sub: 'escalas', editWeek: weekStart(today()), monthly: false, month: new Date(today().getFullYear(), today().getMonth(), 1),
+  progWeek: weekStart(today()), progEdit: nextSaturday(), sunMonth: new Date(today().getFullYear(), today().getMonth(), 1) };
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -90,20 +92,22 @@ async function tab(name) {
   return rows.slice(1).map(r => Object.fromEntries(head.map((h, i) => [h, (r[i] || '').trim()])));
 }
 async function load() {
-  const [agenda, avisos, noticias, escalas] = await Promise.all(['Agenda', 'Avisos', 'Noticias', 'Escalas'].map(n => tab(n).catch(() => null)));
+  const [agenda, avisos, noticias, escalas, programa, campanhas] = await Promise.all(['Agenda', 'Avisos', 'Noticias', 'Escalas', 'Programa', 'Campanhas'].map(n => tab(n).catch(() => null)));
   // Como no app: o que ja' vem no app fica por baixo; a planilha manda no mesmo dia e funcao.
   const sheet = escalas || [];
   const taken = new Set(sheet.map(r => { const d = parseDate(r.data); return d ? br(d) + '|' + key(r.funcao).replace(/s$/, '') : ''; }));
   const seed = (window.IASD_SEED || []).filter(r => !taken.has(r.data + '|' + key(r.funcao).replace(/s$/, '')));
-  state.data = { agenda: agenda || [], avisos: avisos || [], noticias: noticias || [], escalas: sheet.concat(seed), erro: [agenda, avisos, noticias, escalas].some(x => x === null) };
+  state.data = { agenda: agenda || [], avisos: avisos || [], noticias: noticias || [], escalas: sheet.concat(seed), programa: programa || [], campanhas: campanhas || [], erro:[agenda, avisos, noticias, escalas].some(x => x === null) };
 }
 
 // ---------- telas ----------
 function render() {
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === state.tab));
+  const inMore = ['mais', 'noticias', 'campanhas', 'sol', 'pedido'].includes(state.tab);
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === state.tab || (inMore && b.dataset.tab === 'mais')));
   const m = $('#main');
   if (!state.data) { m.innerHTML = '<p class="muted center">Carregando…</p>'; return; }
-  const v = { semana: viewWeek, agenda: viewAgenda, avisos: viewNotices, noticias: viewNews, editar: viewEdit }[state.tab];
+  const v = { semana: viewWeek, programa: viewProgram, agenda: viewAgenda, avisos: viewNotices, mais: viewMore, noticias: viewNews,
+    campanhas: viewCampaigns, sol: viewSunsets, pedido: viewAsk, editar: viewEdit }[state.tab];
   m.innerHTML = (state.data.erro ? '<p class="muted center">⚠️ Sem conexão com a planilha. Tente de novo.</p>' : '') + v();
   bind();
 }
@@ -250,6 +254,81 @@ function viewNews() {
   return list.map(r => `<div class="card row">${dateBox(r.d)}<div class="grow"><h3>${esc(r.titulo)}</h3><div class="muted">${esc(r.categoria)}</div><p class="pre">${esc(r.resumo)}</p></div></div>`).join('');
 }
 
+// ---------- Mais: noticias, campanhas, por do sol e pedido de oracao ----------
+const cap = s => s[0].toUpperCase() + s.slice(1);
+const isoDate = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+function fromIso(v) { const [y, m, d] = String(v).split('-'); return y && m && d ? new Date(+y, +m - 1, +d) : null; }
+function viewMore() {
+  const items = [['noticias', 'newspaper', 'Notícias'], ['campanhas', 'savings', 'Campanhas'], ['sol', 'wb_twilight', 'Pôr do sol'], ['pedido', 'volunteer_activism', 'Pedido de oração']];
+  return '<div class="more">' + items.map(([k, i, l]) => `<button class="tile" data-go="${k}"><span class="mi">${i}</span>${l}</button>`).join('') + '</div>';
+}
+
+// Programa do culto (aba "Programa": Data, Ordem, Parte, Responsavel, Hino, Observacao), igual ao app.
+const PROGRAM_HINTS = ['Prelúdio', 'Boas-vindas', 'Hino inicial', 'Oração', 'Leitura bíblica', 'Momento infantil', 'Dízimos e ofertas', 'Música especial', 'Sermão', 'Hino final', 'Oração final', 'Poslúdio'];
+function programOf(filter) {
+  return state.data.programa.map((r, i) => ({ ...r, i, o: parseInt(r.ordem, 10) || 999, d: parseDate(r.data) }))
+    .filter(r => r.d && r.parte && filter(r.d)).sort((a, b) => a.d - b.d || a.o - b.o || a.i - b.i);
+}
+const hymnText = h => { h = String(h || '').trim(); return h ? '🎵 Hino ' + h.replace(/^1996\s+(\d+)$/, '$1 (1996)') : ''; };
+function viewProgram() {
+  const ws = state.progWeek, end = addDays(ws, 6);
+  let h = `<div class="bnav"><button class="chev" data-pweek="-7">chevron_left</button><b>${weekTitle(ws)}</b><button class="chev" data-pweek="7">chevron_right</button></div>`;
+  const items = programOf(d => d >= ws && d <= end), byDay = {};
+  items.forEach(r => (byDay[br(r.d)] = byDay[br(r.d)] || { d: r.d, l: [] }).l.push(r));
+  const days = Object.values(byDay);
+  if (!days.length) return h + '<div class="card center muted">Sem programa para esta semana.</div>';
+  return h + days.map(({ d, l }) => `<div class="glass daycard nolink"><div class="dtitle">${dayTitle(d)}</div>` + l.map((r, k) =>
+    `<div class="pitem"><span class="pnum">${k + 1}</span><div class="grow"><b>${esc(r.parte)}</b>${r.responsavel ? `<div class="muted">${esc(r.responsavel)}</div>` : ''}` +
+    `${(r.hino || r.observacao) ? `<div class="psub">${[hymnText(r.hino), r.observacao].filter(Boolean).map(esc).join(' · ')}</div>` : ''}</div></div>`).join('') + '</div>').join('');
+}
+
+// Campanhas (aba "Campanhas": Campanha, Meta, Arrecadado, Descricao, Prazo).
+function money(s) {
+  s = String(s || '').replace(/[^\d,.]/g, '');
+  s = /,\d{1,2}$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s.replace(/[.,](?=\d{3}(\D|$))/g, '');
+  const n = parseFloat(s); return isFinite(n) ? n : 0;
+}
+const brl = n => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const campaigns = () => state.data.campanhas.map(r => ({ ...r, g: money(r.meta), a: money(r.arrecadado), p: parseDate(r.prazo) })).filter(r => r.campanha && r.g > 0);
+function campaignCard(r, tools) {
+  const pct = Math.min(100, Math.round(r.a / r.g * 100));
+  return `<div class="card"><h3>${esc(r.campanha)}</h3>${r.descricao ? `<p class="pre muted">${esc(r.descricao)}</p>` : ''}
+    <div class="bar"><span style="width:${pct}%"></span></div><div class="money"><b>${brl(r.a)}</b><span class="muted">de ${brl(r.g)} · ${pct}%</span></div>
+    ${r.p ? `<div class="muted">Até ${br(r.p)}</div>` : ''}${tools || ''}</div>`;
+}
+function viewCampaigns() {
+  const list = campaigns();
+  return list.length ? list.map(r => campaignCard(r)).join('') : '<div class="card center muted">Nenhuma campanha.</div>';
+}
+
+// Por do sol de cada sexta e sabado do mes.
+function viewSunsets() {
+  const m = state.sunMonth, mo = m.getMonth(), t = today();
+  let h = `<div class="bnav"><button class="chev" data-smonth="-1">chevron_left</button><b>${cap(MONTHS_FULL[mo])} de ${m.getFullYear()}</b><button class="chev" data-smonth="1">chevron_right</button></div>`;
+  h += '<div class="card sun"><div class="sunrow head"><span>🌅 Começa · sexta</span><span>Termina · sábado</span></div>';
+  for (let d = new Date(m.getFullYear(), mo, 0); d <= new Date(m.getFullYear(), mo + 1, 0); d = addDays(d, 1)) {
+    if (d.getDay() !== 5) continue;
+    const s = addDays(d, 1);
+    if (d.getMonth() !== mo && s.getMonth() !== mo) continue;
+    const cur = t >= addDays(d, -5) && t <= s, a = sunset(d), b = sunset(s);
+    h += `<div class="sunrow${cur ? ' on' : ''}"><span>${dm(d)} · <b>${a ? hhmm(a) : '—'}</b></span><span>${dm(s)} · <b>${b ? hhmm(b) : '—'}</b></span></div>`;
+  }
+  return h + '</div>';
+}
+
+// Pedido de oracao: vai para uma planilha privada; so' a equipe (com a senha) le.
+const ASK_TYPES = [['Pedido de oração', '🙏'], ['Agradecimento', '❤️'], ['Resposta de oração', '✨']];
+function viewAsk() {
+  if (!C.SCRIPT_URL || !state.scriptNew) return '<div class="card center muted">Ainda não dá para mandar pedidos por aqui.</div>';
+  if (state.askSent) return '<div class="card center"><h3>🙏 Recebido</h3><p class="muted">A equipe de oração vai orar com você.</p><button class="btn" id="askAgain">Mandar outro</button></div>';
+  const tp = state.askType || ASK_TYPES[0][0];
+  return `<div class="card"><div class="kinds">${ASK_TYPES.map(([n, i]) => `<button class="kind${n === tp ? ' on' : ''}" data-kind="${esc(n)}"><span>${i}</span>${esc(n)}</button>`).join('')}</div>
+    <label>Escreva aqui</label><textarea id="askText" maxlength="1500"></textarea>
+    <label>Seu nome (opcional)</label><input id="askName" maxlength="60" autocomplete="name">
+    <label>Telefone para contato (opcional)</label><input id="askPhone" maxlength="60" inputmode="tel" autocomplete="tel">
+    <p class="muted center">🔒 Só a equipe de oração vê.</p><button class="btn main" id="askSend">Enviar</button></div>`;
+}
+
 // ---------- Semana de Oracao (7, 8 ou 10 dias; todo dia tem as funcoes do culto, so' o sabado tem a lista inteira) ----------
 const PRAYER_LENGTHS = [7, 8, 10];
 function prayer() {
@@ -325,9 +404,10 @@ function toast(s) { const t = $('#toast'); t.textContent = s; t.classList.add('s
 function viewEdit() {
   if (!C.SCRIPT_URL) return '<div class="card center">✏️ A edição ainda não foi ligada.<p class="muted">Falta colar o programa na planilha (Apps Script) e pôr o endereço em config.js.</p></div>';
   if (!pass()) return `<div class="card"><h3>✏️ Editar</h3><label>Senha</label><input type="password" id="pw" autocomplete="current-password"><p></p><button class="btn main" id="login">Entrar</button></div>`;
-  const subs = [['escalas', 'Escalas'], ['oracao', '🙏 Oração'], ['avisos', 'Avisos'], ['agenda', 'Agenda'], ['noticias', 'Notícias']];
+  const subs = [['escalas', 'Escalas'], ['oracao', 'S. Oração'], ['programa', 'Programa'], ['campanhas', 'Campanhas'],
+    ['avisos', 'Avisos'], ['agenda', 'Agenda'], ['noticias', 'Notícias'], ['pedidos', 'Pedidos']];
   let h = '<div class="subtabs">' + subs.map(([k, l]) => `<button data-sub="${k}" class="${state.sub === k ? 'on' : ''}">${l}</button>`).join('') + '</div>';
-  h += { escalas: editWeek, oracao: editPrayer, avisos: () => editList('Avisos', [['Data', 'date'], ['Título', 'text'], ['Mensagem', 'area']], state.data.avisos, r => [r.data, r.titulo, r.mensagem]),
+  h += { escalas: editWeek, oracao: editPrayer, programa: editProgram, campanhas: editCampaigns, pedidos: editAsks, avisos: () => editList('Avisos', [['Data', 'date'], ['Título', 'text'], ['Mensagem', 'area']], state.data.avisos, r => [r.data, r.titulo, r.mensagem]),
     agenda: () => editList('Agenda', [['Data', 'date'], ['Hora', 'text'], ['Título', 'text'], ['Local', 'text'], ['Responsável', 'text'], ['Categoria', 'text'], ['Descrição', 'area']], state.data.agenda, r => [r.data, r.titulo, [r.hora, r.local].filter(Boolean).join(' · ')]),
     noticias: () => editList('Noticias', [['Data', 'date'], ['Título', 'text'], ['Categoria', 'text'], ['Resumo', 'area']], state.data.noticias, r => [r.data, r.titulo, r.resumo]) }[state.sub]();
   return h + '<p class="center"><button class="btn danger" id="logout">Sair da edição</button></p>';
@@ -359,6 +439,53 @@ function editList(tabName, fields, rows, show) {
   h += list.map(({ r, d }) => { const [dt, ti, sub] = show(r); return `<div class="card row">${dateBox(d)}<div class="grow"><h3>${esc(ti)}</h3><div class="muted">${esc(sub || '')}</div></div>
     <button class="btn danger" data-del="${tabName}" data-date="${esc(dt)}" data-title="${esc(ti)}">Apagar</button></div>`; }).join('');
   return h;
+}
+
+function editProgram() {
+  const d = state.progEdit, cur = programOf(x => same(x, d)), n = Math.max(cur.length + 3, 12);
+  let h = `<label>Dia do culto</label><input type="date" id="pgDate" value="${isoDate(d)}">`;
+  h += '<div class="pgrid phead"><span>Parte</span><span>Responsável</span><span>Hino</span></div>';
+  for (let k = 0; k < n; k++) {
+    const r = cur[k] || {};
+    h += `<div class="pgrid" data-pg data-obs="${esc(r.observacao || '')}"><input data-f="parte" value="${esc(r.parte || '')}" placeholder="${esc(PROGRAM_HINTS[k] || '')}">` +
+      `<input data-f="responsavel" value="${esc(r.responsavel || '')}"><input data-f="hino" value="${esc(r.hino || '')}" inputmode="numeric"></div>`;
+  }
+  return h + '<p class="muted">Só as linhas com a parte escrita são salvas, nesta ordem.</p><button class="btn main" id="saveProgram">Salvar programa</button>';
+}
+async function saveProgram() {
+  const itens = [...document.querySelectorAll('[data-pg]')].map(row => ({
+    parte: row.querySelector('[data-f=parte]').value.trim(), responsavel: row.querySelector('[data-f=responsavel]').value.trim(),
+    hino: row.querySelector('[data-f=hino]').value.trim(), observacao: row.dataset.obs })).filter(x => x.parte);
+  const j = await call({ acao: 'programa', data: br(state.progEdit), itens });
+  toast('Programa salvo ✔ (' + j.gravadas + ' partes)');
+}
+
+function editCampaigns() {
+  const f = [['Campanha', 'text'], ['Meta', 'text', 'Ex.: 1.500,00'], ['Arrecadado', 'text', 'Ex.: 320,00'], ['Prazo', 'date'], ['Descrição', 'area']];
+  let h = '<div class="card"><h3>Campanha</h3>' + f.map(([n, t, ph]) => `<label>${n}</label>` + (t === 'area' ? `<textarea id="f-${key(n)}"></textarea>`
+    : `<input id="f-${key(n)}" ${t === 'date' ? 'type="date"' : ''} ${ph ? `placeholder="${ph}" inputmode="decimal"` : ''}>`)).join('');
+  h += '<p class="muted">Mesmo nome de uma que já existe: ela é atualizada.</p><button class="btn main" data-add="Campanhas">Salvar</button></div>';
+  return h + campaigns().map((r, i) => campaignCard(r, `<p class="center"><button class="btn" data-cedit="${i}">Editar</button> <button class="btn danger" data-cdel="${esc(r.campanha)}">Apagar</button></p>`)).join('');
+}
+
+function editAsks() {
+  return '<p class="muted center">🔒 Pedidos que chegaram pela página. Só quem tem a senha vê.</p><div id="askList"><p class="muted center">Carregando…</p></div>';
+}
+async function loadAsks() {
+  const el = $('#askList'); if (!el) return;
+  try {
+    const { pedidos } = await call({ acao: 'pedidos' });
+    const when = id => { const d = new Date(id); return isNaN(d) ? '' : new Intl.DateTimeFormat('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(d); };
+    const icon = t => (ASK_TYPES.find(([n]) => n === t) || ['', '🙏'])[1];
+    el.innerHTML = pedidos.length ? pedidos.map(p => `<div class="card"><h3>${icon(p.tipo)} ${esc(p.tipo)}</h3><p class="pre">${esc(p.texto)}</p>
+      <div class="muted">${[p.nome, p.contato, when(p.id)].filter(Boolean).map(esc).join(' · ')}</div>
+      <p class="center"><button class="btn danger" data-pdel="${esc(p.id)}">Apagar</button></p></div>`).join('') : '<div class="card center muted">Nenhum pedido.</div>';
+    el.querySelectorAll('[data-pdel]').forEach(b => b.onclick = async () => {
+      if (!confirm('Apagar este pedido?')) return;
+      b.disabled = true;
+      try { await call({ acao: 'apagarPedido', id: b.dataset.pdel }); toast('Apagado ✔'); loadAsks(); } catch (e) { toast('⚠️ ' + e.message); b.disabled = false; }
+    });
+  } catch (e) { el.innerHTML = `<div class="card center muted">⚠️ ${esc(e.message)}</div>`; }
 }
 
 async function saveWeek() {
@@ -402,6 +529,35 @@ function bind() {
     localStorage.setItem('iasd-oracao-inicio', br(s)); localStorage.setItem('iasd-oracao-dias', String(state.prLen || 8));
     state.prayerAsk = false; state.week = weekStart(s); render();
   };
+  document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { state.tab = b.dataset.go; render(); });
+  document.querySelectorAll('[data-pweek]').forEach(b => b.onclick = () => { state.progWeek = addDays(state.progWeek, +b.dataset.pweek); render(); });
+  document.querySelectorAll('[data-smonth]').forEach(b => b.onclick = () => { state.sunMonth = new Date(state.sunMonth.getFullYear(), state.sunMonth.getMonth() + +b.dataset.smonth, 1); render(); });
+  document.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { state.askType = b.dataset.kind; document.querySelectorAll('[data-kind]').forEach(x => x.classList.toggle('on', x === b)); });
+  const aa = $('#askAgain'); if (aa) aa.onclick = () => { state.askSent = false; render(); };
+  const as = $('#askSend'); if (as) as.onclick = async () => {
+    const texto = $('#askText').value.trim();
+    if (texto.length < 3) { toast('Escreva o pedido.'); return; }
+    as.disabled = true;
+    try {
+      const r = await fetch(C.SCRIPT_URL, { method: 'POST', body: JSON.stringify({ acao: 'pedido', tipo: state.askType || ASK_TYPES[0][0], texto, nome: $('#askName').value.trim(), contato: $('#askPhone').value.trim() }) });
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.erro || 'Erro');
+      state.askSent = true; render();
+    } catch (e) { toast('⚠️ ' + e.message); as.disabled = false; }
+  };
+  const pg = $('#pgDate'); if (pg) pg.onchange = () => { const d = fromIso(pg.value); if (d) { state.progEdit = d; render(); } };
+  const spg = $('#saveProgram'); if (spg) spg.onclick = () => busy(spg, saveProgram);
+  document.querySelectorAll('[data-cedit]').forEach(b => b.onclick = () => {
+    const r = campaigns()[+b.dataset.cedit];
+    $('#f-campanha').value = r.campanha; $('#f-meta').value = r.meta; $('#f-arrecadado').value = r.arrecadado;
+    $('#f-prazo').value = r.p ? isoDate(r.p) : ''; $('#f-descricao').value = r.descricao || '';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+  document.querySelectorAll('[data-cdel]').forEach(b => b.onclick = () => {
+    if (!confirm('Apagar “' + b.dataset.cdel + '”?')) return;
+    busy(b, async () => { await call({ acao: 'apagar', aba: 'Campanhas', linha: { Campanha: b.dataset.cdel } }); toast('Apagado ✔'); });
+  });
+  loadAsks();
   const pd = $('#prDel'); if (pd) pd.onclick = () => { localStorage.removeItem('iasd-oracao-inicio'); localStorage.removeItem('iasd-oracao-dias'); state.prayerAsk = false; render(); };
   document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => busy(b, async () => {
     const linha = {};
@@ -411,7 +567,8 @@ function bind() {
       if (el.type === 'date' && v) { const [y, m, d] = v.split('-'); v = d + '/' + m + '/' + y; }
       linha[label] = v;
     });
-    if (!linha['Título']) throw new Error('Escreva o título.');
+    if (b.dataset.add === 'Campanhas') { if (!linha.Campanha) throw new Error('Escreva o nome da campanha.'); if (!(money(linha.Meta) > 0)) throw new Error('Escreva a meta.'); }
+    else if (!linha['Título']) throw new Error('Escreva o título.');
     await call({ acao: 'adicionar', aba: b.dataset.add, linha });
     toast('Salvo ✔');
   }));
@@ -424,3 +581,5 @@ function bind() {
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { state.tab = b.dataset.tab; render(); });
 $('#sabbath').textContent = sabbathLine();
 load().then(render);
+// O programa da planilha ja' e' o novo (com pedidos e campanhas)? So' entao libera o pedido de oracao.
+if (C.SCRIPT_URL) fetch(C.SCRIPT_URL).then(r => r.json()).then(j => { state.scriptNew = (j.abas || []).includes('Campanhas'); if (state.tab === 'pedido') render(); }).catch(() => {});
